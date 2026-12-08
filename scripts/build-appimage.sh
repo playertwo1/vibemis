@@ -56,6 +56,73 @@ pushd "$BUILD_FOLDER"
 make install || fail "Make install failed!"
 popd
 
+# Vibemis: Hook 0 — Steam Game Overlay LD_PRELOAD guard.
+#
+# Concrete crash observed on ROG Xbox Ally (SteamOS 3.9.5, drkonqi):
+#   #9 dlsym (libc.so.6) -> #10 gameoverlayrenderer.so -> #11 /usr/lib/libSDL2-2.0.so.0
+# inside AppRun.wrapped when launched from Steam Game Mode.
+#
+# Steam injects gameoverlayrenderer.so via LD_PRELOAD, which hooks dlsym/dlopen and
+# SDL2/GL/Vulkan symbols. Inside the AppImage runtime, that interposed dlsym collides
+# with the bundled/host libSDL2-2.0.so.0 symbol resolution and segfaults during startup
+# or streaming init. SteamOS Game Mode already renders the Steam guide overlay via
+# Gamescope independently of gameoverlayrenderer.so, and Vibemis renders its own
+# in-stream Quick Menu / Touch Overlay / Performance Overlay.
+#
+# Sanitize LD_PRELOAD before AppRun exec's AppRun.wrapped by stripping only
+# gameoverlayrenderer*.so* entries (preserving any other user/system preloads and
+# leaving SDL2 audio backend selection completely untouched). Escape hatch:
+# VIBEMIS_KEEP_STEAM_OVERLAY=1 disables this guard.
+mkdir -p "$DEPLOY_FOLDER/apprun-hooks"
+cat > $DEPLOY_FOLDER/apprun-hooks/00-steam-overlay-guard.sh <<'OVERLAYHOOK'
+# Vibemis AppImage runtime hook — strip Steam's gameoverlayrenderer.so from
+# LD_PRELOAD before exec'ing AppRun.wrapped to avoid dlsym/SDL2 ABI crashes in
+# SteamOS Game Mode while preserving other LD_PRELOAD entries and SDL2 audio.
+if [ -z "${VIBEMIS_KEEP_STEAM_OVERLAY:-}" ] && [ -n "${LD_PRELOAD:-}" ]; then
+    _vibemis_filtered_preload=""
+    _vibemis_removed_overlay=0
+    case "$-" in
+        *f*) _vibemis_restore_glob=0 ;;
+        *)   _vibemis_restore_glob=1; set -f ;;
+    esac
+    _vibemis_old_ifs="$IFS"
+    IFS=': 	'
+    for _vibemis_preload_entry in $LD_PRELOAD; do
+        case "$_vibemis_preload_entry" in
+            "")
+                continue
+                ;;
+            *gameoverlayrenderer*.so*)
+                _vibemis_removed_overlay=1
+                continue
+                ;;
+            *)
+                if [ -z "$_vibemis_filtered_preload" ]; then
+                    _vibemis_filtered_preload="$_vibemis_preload_entry"
+                else
+                    _vibemis_filtered_preload="${_vibemis_filtered_preload}:${_vibemis_preload_entry}"
+                fi
+                ;;
+        esac
+    done
+    IFS="$_vibemis_old_ifs"
+    if [ "$_vibemis_restore_glob" = 1 ]; then
+        set +f
+    fi
+    if [ "$_vibemis_removed_overlay" = 1 ]; then
+        if [ -n "$_vibemis_filtered_preload" ]; then
+            export LD_PRELOAD="$_vibemis_filtered_preload"
+        else
+            unset LD_PRELOAD
+        fi
+        echo "[vibemis-apprun-hook] stripped Steam gameoverlayrenderer.so from LD_PRELOAD" 1>&2
+    fi
+    unset _vibemis_filtered_preload _vibemis_removed_overlay _vibemis_restore_glob \
+          _vibemis_old_ifs _vibemis_preload_entry
+fi
+OVERLAYHOOK
+chmod +x $DEPLOY_FOLDER/apprun-hooks/00-steam-overlay-guard.sh
+
 # Vibemis: drop AppRun init hooks so the bundled libVA loader finds the HOST's
 # VAAPI/VDPAU drivers — AND uses the HOST's libva.so.2 itself when one is
 # available. We do both because, while LIBVA_DRIVERS_PATH points the loader
@@ -80,7 +147,6 @@ popd
 #
 # linuxdeploy's AppRun sources every $APPDIR/apprun-hooks/*.sh before exec'ing
 # the binary, so env vars set here propagate to the binary.
-mkdir -p "$DEPLOY_FOLDER/apprun-hooks"
 cat > $DEPLOY_FOLDER/apprun-hooks/01-libva-driver-paths.sh <<'HOOK'
 # Vibemis AppImage runtime hook — point bundled libVA at the host's drivers,
 # AND prefer the host's libva.so.2 over our bundled one so ABI matches the

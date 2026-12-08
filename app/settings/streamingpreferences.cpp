@@ -1,4 +1,5 @@
 #include "streamingpreferences.h"
+#include "backend/systemproperties.h"
 #include "streaming/vrrratepolicy.h"
 #include "utils.h"
 
@@ -114,6 +115,7 @@ Q_GLOBAL_STATIC(QReadWriteLock, s_GlobalPrefsLock)
 StreamingPreferences::StreamingPreferences(QQmlEngine *qmlEngine)
     : m_QmlEngine(qmlEngine)
     , m_MicrophoneMonitorTimer(new QTimer(this))
+    , m_IsRogXboxAlly(SystemProperties::isRogXboxAllyHardware())
 {
     m_MicrophoneMonitorTimer->setInterval(50);
     connect(m_MicrophoneMonitorTimer, &QTimer::timeout, this, &StreamingPreferences::updateMicrophoneMonitorState);
@@ -162,8 +164,56 @@ StreamingPreferences* StreamingPreferences::get(QQmlEngine *qmlEngine)
     }
 }
 
+StreamingPreferences::HardwareProfileDefaults
+StreamingPreferences::defaultProfileForHardware(bool isRogXboxAlly)
+{
+    HardwareProfileDefaults defaults;
+    if (isRogXboxAlly) {
+        defaults.width = 1920;
+        defaults.height = 1080;
+        defaults.fps = VrrRatePolicy::vrrRateForRefresh(120);
+        defaults.autoAdjustBitrate = true;
+        defaults.enableVsync = true;
+        defaults.enableVrr = true;
+        defaults.enableHdr = false;
+        defaults.displayHdrCapability = false;
+        defaults.hdrTonemapping = false;
+        defaults.forwardMotionControls = false;
+        defaults.enableMicrophone = false;
+        defaults.videoCodecConfig = VideoCodecConfig::VCC_AUTO;
+        defaults.videoDecoderSelection = VideoDecoderSelection::VDS_AUTO;
+        defaults.quickMenuGamepadCombo = QuickMenuGamepadCombo::QMGC_SELECT_LB_RB_Y;
+    }
+    else {
+        defaults.width = 1280;
+        defaults.height = 720;
+        defaults.fps = 60;
+        defaults.autoAdjustBitrate = true;
+        defaults.enableVsync = true;
+        defaults.enableVrr = false;
+        defaults.enableHdr = false;
+        defaults.displayHdrCapability = true;
+        defaults.hdrTonemapping = false;
+        defaults.forwardMotionControls = false;
+        defaults.enableMicrophone = false;
+        defaults.videoCodecConfig = VideoCodecConfig::VCC_AUTO;
+        defaults.videoDecoderSelection = VideoDecoderSelection::VDS_AUTO;
+        defaults.quickMenuGamepadCombo = QuickMenuGamepadCombo::QMGC_SELECT_LB_RB_Y;
+    }
+    defaults.bitrateKbps = getDefaultBitrate(defaults.width, defaults.height, defaults.fps, false);
+    return defaults;
+}
+
 void StreamingPreferences::reload()
 {
+    reloadForHardware(SystemProperties::isRogXboxAllyHardware());
+}
+
+void StreamingPreferences::reloadForHardware(bool isRogXboxAlly)
+{
+    m_IsRogXboxAlly = isRogXboxAlly;
+    const HardwareProfileDefaults defaults = defaultProfileForHardware(isRogXboxAlly);
+
     QSettings settings;
 
     int defaultVer = settings.value(SER_DEFAULTVER, 0).toInt();
@@ -182,18 +232,18 @@ void StreamingPreferences::reload()
     }
 #endif
 
-    width = settings.value(SER_WIDTH, 1280).toInt();
-    height = settings.value(SER_HEIGHT, 720).toInt();
-    fps = settings.value(SER_FPS, 60).toInt();
+    width = settings.value(SER_WIDTH, defaults.width).toInt();
+    height = settings.value(SER_HEIGHT, defaults.height).toInt();
+    fps = settings.value(SER_FPS, defaults.fps).toInt();
     // BL-2235: an absent fps key means the user never explicitly chose an
     // FPS, which lets a VRR session auto-derive one from the display.
     hasExplicitFps = settings.contains(SER_FPS);
     enableYUV444 = settings.value(SER_YUV444, false).toBool();
     bitrateKbps = settings.value(SER_BITRATE, getDefaultBitrate(width, height, fps, enableYUV444)).toInt();
     unlockBitrate = settings.value(SER_UNLOCK_BITRATE, false).toBool();
-    autoAdjustBitrate = settings.value(SER_AUTOADJUSTBITRATE, true).toBool();
-    enableVsync = settings.value(SER_VSYNC, true).toBool();
-    enableVrr = settings.value(SER_ENABLEVRR, false).toBool();
+    autoAdjustBitrate = settings.value(SER_AUTOADJUSTBITRATE, defaults.autoAdjustBitrate).toBool();
+    enableVsync = settings.value(SER_VSYNC, defaults.enableVsync).toBool();
+    enableVrr = settings.value(SER_ENABLEVRR, defaults.enableVrr).toBool();
     gameOptimizations = settings.value(SER_GAMEOPTS, true).toBool();
     playAudioOnHost = settings.value(SER_HOSTAUDIO, false).toBool();
     multiController = settings.value(SER_MULTICONT, true).toBool();
@@ -209,11 +259,11 @@ void StreamingPreferences::reload()
     gamepadMouse = settings.value(SER_GAMEPADMOUSE, true).toBool();
     detectNetworkBlocking = settings.value(SER_DETECTNETBLOCKING, true).toBool();
     showPerformanceOverlay = settings.value(SER_SHOWPERFOVERLAY, false).toBool();
-    enableMicrophone = settings.value(SER_ENABLEMICROPHONE, false).toBool();
+    enableMicrophone = settings.value(SER_ENABLEMICROPHONE, defaults.enableMicrophone).toBool();
     microphoneDevice = settings.value(SER_MICROPHONEDEVICE, QString()).toString();
     compactPerformanceOverlay = settings.value(SER_COMPACTPERFOVERLAY, false).toBool();
     preferTailscale = settings.value(SER_PREFERTAILSCALE, false).toBool();
-    forwardMotionControls = settings.value(SER_FORWARDMOTION, false).toBool();
+    forwardMotionControls = settings.value(SER_FORWARDMOTION, defaults.forwardMotionControls).toBool();
     perfOverlayShowClock = settings.value(SER_PERFOVERLAYCLOCK, false).toBool();
     suppressControllerRumble = settings.value(SER_SUPPRESSRUMBLE, false).toBool();
     perfOverlayTextSize = static_cast<PerfOverlayTextSize>(settings.value(SER_PERFOVERLAYTEXTSIZE,
@@ -241,20 +291,20 @@ void StreamingPreferences::reload()
     // Settings toggle, making the feature unreachable; the toggle now lives in SettingsView.
     autoReconnect = settings.value(SER_AUTORECONNECT, true).toBool();
     seenWelcomeHint = settings.value(SER_SEENWELCOMEHINT, false).toBool();
-    enableHdr = settings.value(SER_HDR, false).toBool();
+    enableHdr = settings.value(SER_HDR, defaults.enableHdr).toBool();
     uiShowHints = settings.value(SER_UI_SHOWHINTS, true).toBool();
     uiAccentIndex = qBound(0, settings.value(SER_UI_ACCENTINDEX, 0).toInt(), 3);
     uiSounds = settings.value(SER_UISOUNDS, true).toBool();
-    displayHdrCapability = settings.value(SER_DISPLAY_HDR_CAPABILITY, true).toBool();
-    hdrTonemapping = settings.value(SER_HDR_TONEMAP, false).toBool();
+    displayHdrCapability = settings.value(SER_DISPLAY_HDR_CAPABILITY, defaults.displayHdrCapability).toBool();
+    hdrTonemapping = settings.value(SER_HDR_TONEMAP, defaults.hdrTonemapping).toBool();
     captureSysKeysMode = static_cast<CaptureSysKeysMode>(settings.value(SER_CAPTURESYSKEYS,
                                                          static_cast<int>(CaptureSysKeysMode::CSK_OFF)).toInt());
     audioConfig = static_cast<AudioConfig>(settings.value(SER_AUDIOCFG,
                                                   static_cast<int>(AudioConfig::AC_STEREO)).toInt());
     videoCodecConfig = static_cast<VideoCodecConfig>(settings.value(SER_VIDEOCFG,
-                                                  static_cast<int>(VideoCodecConfig::VCC_AUTO)).toInt());
+                                                  static_cast<int>(defaults.videoCodecConfig)).toInt());
     videoDecoderSelection = static_cast<VideoDecoderSelection>(settings.value(SER_VIDEODEC,
-                                                  static_cast<int>(VideoDecoderSelection::VDS_AUTO)).toInt());
+                                                  static_cast<int>(defaults.videoDecoderSelection)).toInt());
     windowMode = static_cast<WindowMode>(settings.value(SER_WINDOWMODE,
                                                         // Try to load from the old preference value too
                                                         static_cast<int>(settings.value(SER_FULLSCREEN, true).toBool() ?
@@ -267,7 +317,7 @@ void StreamingPreferences::reload()
     rendererBackend = static_cast<RendererBackend>(settings.value(SER_RENDERERBACKEND,
                                                     static_cast<int>(RendererBackend::RB_AUTO)).toInt());
     quickMenuGamepadCombo = static_cast<QuickMenuGamepadCombo>(settings.value(SER_QUICKMENUGAMEPADCOMBO,
-                                                    static_cast<int>(QuickMenuGamepadCombo::QMGC_SELECT_LB_RB_Y)).toInt());
+                                                    static_cast<int>(defaults.quickMenuGamepadCombo)).toInt());
     videoScaleMode = static_cast<VideoScaleMode>(settings.value(SER_VIDEOSCALEMODE,
                                                  static_cast<int>(VideoScaleMode::SCALE_FIT)).toInt());
     // Transient: always start un-zoomed and centered (not persisted).

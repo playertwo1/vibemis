@@ -34,6 +34,7 @@ public:
     Q_INVOKABLE bool importSettings();
 
     void reload();
+    void reloadForHardware(bool isRogXboxAlly);
 
     // Vibemis: one-click quality presets tuned for the Lenovo Legion Go S Z2
     // (1920x1200 native, 120 Hz, AMD VAAPI hardware decode, HEVC). applyPreset()
@@ -113,6 +114,28 @@ public:
         QMGC_PADDLE4,         // back paddle P4
     };
     Q_ENUM(QuickMenuGamepadCombo)
+
+    struct HardwareProfileDefaults
+    {
+        int width;
+        int height;
+        int fps;
+        int bitrateKbps;
+        bool autoAdjustBitrate;
+        bool enableVsync;
+        bool enableVrr;
+        bool enableHdr;
+        bool displayHdrCapability;
+        bool hdrTonemapping;
+        bool forwardMotionControls;
+        bool enableMicrophone;
+        VideoCodecConfig videoCodecConfig;
+        VideoDecoderSelection videoDecoderSelection;
+        QuickMenuGamepadCombo quickMenuGamepadCombo;
+    };
+
+    static HardwareProfileDefaults defaultProfileForHardware(bool isRogXboxAlly);
+
     // Vibemis: how the video frame is fit to the window.
     enum VideoScaleMode
     {
@@ -309,6 +332,9 @@ public:
     Q_PROPERTY(double customRefreshRate MEMBER customRefreshRate NOTIFY customRefreshRateChanged)
     Q_PROPERTY(bool enableResolutionScaling MEMBER enableResolutionScaling NOTIFY enableResolutionScalingChanged)
     Q_PROPERTY(int resolutionScaleFactor MEMBER resolutionScaleFactor NOTIFY resolutionScaleFactorChanged);
+    Q_PROPERTY(bool isRogXboxAlly READ isRogXboxAlly CONSTANT)
+
+    bool isRogXboxAlly() const { return m_IsRogXboxAlly; }
 
     Q_INVOKABLE bool retranslate();
     Q_INVOKABLE void refreshMicrophoneDevices();
@@ -516,5 +542,6 @@ private:
     QString m_MicrophoneMonitorStatus;
     bool m_MicrophoneMonitorActive = false;
     bool m_MicrophoneMonitorSignalDetected = false;
+    bool m_IsRogXboxAlly = false;
 };
 

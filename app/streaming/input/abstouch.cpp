@@ -4,13 +4,15 @@
 // KeyPress/None/Expose macros poison QEvent's enum if Qt headers come after it.
 #include "streaming/session.h"
 
+#include <QDebug>
+#include <QEvent>
+#include <QSet>
+#include <QtMath>
+
 #include <Limelight.h>
 #include "SDL_compat.h"
 #include <SDL_syswm.h>
 #include "streaming/streamutils.h"
-
-#include <QtMath>
-#include <QDebug>
 
 // How long the fingers must be stationary to start a right click
 #define LONG_PRESS_ACTIVATION_DELAY 650
@@ -188,6 +190,70 @@ bool SdlInputHandler::handleTouchOverlayFingerEvent(SDL_TouchFingerEvent* event)
 
 void SdlInputHandler::handleAbsoluteFingerEvent(SDL_TouchFingerEvent* event)
 {
+    static QSet<SDL_FingerID> s_MenuConsumedFingers;
+    static const SdlInputHandler* s_LastHandler = nullptr;
+    if (s_LastHandler != this) {
+        s_MenuConsumedFingers.clear();
+        s_LastHandler = this;
+    }
+
+    Session* sess = Session::get();
+    QuickMenuManager* qmm = sess ? sess->getQuickMenuManager() : nullptr;
+    const bool menuVisible = (qmm != nullptr && qmm->isVisible());
+
+    if (event->type == SDL_FINGERDOWN && menuVisible) {
+        s_MenuConsumedFingers.insert(event->fingerId);
+        int windowWidth = 0, windowHeight = 0;
+        if (m_Window != nullptr) {
+            SDL_GetWindowSize(m_Window, &windowWidth, &windowHeight);
+        }
+        QMetaObject::invokeMethod(qmm, "injectTouchPointerEvent",
+                                  Qt::QueuedConnection,
+                                  Q_ARG(int, static_cast<int>(QEvent::MouseButtonPress)),
+                                  Q_ARG(double, static_cast<double>(event->x)),
+                                  Q_ARG(double, static_cast<double>(event->y)),
+                                  Q_ARG(int, windowWidth),
+                                  Q_ARG(int, windowHeight));
+        return;
+    }
+    if (event->type == SDL_FINGERMOTION) {
+        if (s_MenuConsumedFingers.contains(event->fingerId)) {
+            if (menuVisible) {
+                int windowWidth = 0, windowHeight = 0;
+                if (m_Window != nullptr) {
+                    SDL_GetWindowSize(m_Window, &windowWidth, &windowHeight);
+                }
+                QMetaObject::invokeMethod(qmm, "injectTouchPointerEvent",
+                                          Qt::QueuedConnection,
+                                          Q_ARG(int, static_cast<int>(QEvent::MouseMove)),
+                                          Q_ARG(double, static_cast<double>(event->x)),
+                                          Q_ARG(double, static_cast<double>(event->y)),
+                                          Q_ARG(int, windowWidth),
+                                          Q_ARG(int, windowHeight));
+            }
+            return;
+        }
+        if (menuVisible) {
+            return;
+        }
+    }
+    if (event->type == SDL_FINGERUP && s_MenuConsumedFingers.remove(event->fingerId)) {
+        if (menuVisible) {
+            int windowWidth = 0, windowHeight = 0;
+            if (m_Window != nullptr) {
+                SDL_GetWindowSize(m_Window, &windowWidth, &windowHeight);
+            }
+            QMetaObject::invokeMethod(qmm, "injectTouchPointerEvent",
+                                      Qt::QueuedConnection,
+                                      Q_ARG(int, static_cast<int>(QEvent::MouseButtonRelease)),
+                                      Q_ARG(double, static_cast<double>(event->x)),
+                                      Q_ARG(double, static_cast<double>(event->y)),
+                                      Q_ARG(int, windowWidth),
+                                      Q_ARG(int, windowHeight));
+        }
+        return;
+    }
+
     SDL_Rect src, dst;
     int windowWidth, windowHeight;
 

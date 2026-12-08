@@ -67,11 +67,11 @@ ApplicationWindow {
             else if (StreamingPreferences.uiDisplayMode == StreamingPreferences.UI_FULLSCREEN) {
                 window.showFullScreen()
             }
-            // On a SteamOS handheld in Desktop Mode, the default "windowed" mode opened a
-            // tiny 1280x720 window on the 1920x1200 panel ("resolution never fills the screen", and
-            // the app grid looked squished). Fill the screen there. Explicit Maximized/Fullscreen
-            // above still win; only the windowed DEFAULT is upgraded, and only on handhelds.
-            else if (SystemProperties.isSteamDeck) {
+            // On a SteamOS handheld (or ROG Xbox Ally RC73YA) in Desktop Mode, the default
+            // "windowed" mode opened a tiny 1280x720 window on the panel ("resolution never fills
+            // the screen", and the app grid looked squished). Fill the screen there. Explicit
+            // Maximized/Fullscreen above still win; only the windowed DEFAULT is upgraded.
+            else if (SystemProperties.isSteamDeck || SystemProperties.isRogXboxAlly) {
                 window.showMaximized()
             }
             else {
@@ -292,7 +292,7 @@ ApplicationWindow {
         readonly property bool onSettings: qmltypeof(stackView.currentItem, "SettingsView")
         readonly property bool onHelp: qmltypeof(stackView.currentItem, "VbHelpView")
         readonly property bool onAppView: qmltypeof(stackView.currentItem, "AppView")
-        height: 84
+        height: VbTokens.headerH
         visible: true
         anchors.topMargin: 0
         anchors.bottomMargin: 0
@@ -757,8 +757,8 @@ ApplicationWindow {
         // DialogButtonBox. A = Return (accepted by the field / Connect button), B = Esc (closePolicy).
         standardButtons: Dialog.NoButton
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-        implicitWidth: 720
-        padding: 48
+        implicitWidth: SystemProperties.isRogXboxAlly ? 680 : 720
+        padding: SystemProperties.isRogXboxAlly ? 36 : 48
 
         background: Rectangle {
             color: VbTokens.bgElev

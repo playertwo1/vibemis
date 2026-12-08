@@ -1,8 +1,39 @@
 #include "input.h"
+#include "streaming/session.h"
+
+#include <QEvent>
+#include <Qt>
 
 #include <Limelight.h>
 #include "SDL_compat.h"
 #include "streaming/streamutils.h"
+
+namespace {
+
+Qt::MouseButton sdlButtonToQt(Uint8 sdlButton)
+{
+    switch (sdlButton) {
+    case SDL_BUTTON_LEFT:   return Qt::LeftButton;
+    case SDL_BUTTON_RIGHT:  return Qt::RightButton;
+    case SDL_BUTTON_MIDDLE: return Qt::MiddleButton;
+    case SDL_BUTTON_X1:     return Qt::BackButton;
+    case SDL_BUTTON_X2:     return Qt::ForwardButton;
+    default:                return Qt::NoButton;
+    }
+}
+
+Uint32& menuConsumedButtonsMask(const SdlInputHandler* handler)
+{
+    static Uint32 s_Mask = 0;
+    static const SdlInputHandler* s_LastHandler = nullptr;
+    if (s_LastHandler != handler) {
+        s_Mask = 0;
+        s_LastHandler = handler;
+    }
+    return s_Mask;
+}
+
+} // namespace
 
 void SdlInputHandler::handleMouseButtonEvent(SDL_MouseButtonEvent* event)
 {
@@ -12,7 +43,53 @@ void SdlInputHandler::handleMouseButtonEvent(SDL_MouseButtonEvent* event)
         // Ignore synthetic mouse events
         return;
     }
-    else if (!isCaptureActive()) {
+
+    {
+        Session* sess = Session::get();
+        QuickMenuManager* qmm = sess ? sess->getQuickMenuManager() : nullptr;
+        const bool menuVisible = (qmm != nullptr && qmm->isVisible());
+        Uint32& consumedMask = menuConsumedButtonsMask(this);
+        const Uint32 btnMask = (event->button >= 1 && event->button <= 31)
+                                   ? SDL_BUTTON(event->button)
+                                   : 0;
+
+        if (event->state == SDL_PRESSED && menuVisible) {
+            consumedMask |= btnMask;
+            int windowWidth = 0, windowHeight = 0;
+            if (m_Window != nullptr) {
+                SDL_GetWindowSize(m_Window, &windowWidth, &windowHeight);
+            }
+            QMetaObject::invokeMethod(qmm, "injectMousePointerEvent",
+                                      Qt::QueuedConnection,
+                                      Q_ARG(int, static_cast<int>(QEvent::MouseButtonPress)),
+                                      Q_ARG(int, event->x),
+                                      Q_ARG(int, event->y),
+                                      Q_ARG(int, static_cast<int>(sdlButtonToQt(event->button))),
+                                      Q_ARG(int, windowWidth),
+                                      Q_ARG(int, windowHeight));
+            return;
+        }
+        if (event->state == SDL_RELEASED && (consumedMask & btnMask) != 0) {
+            consumedMask &= ~btnMask;
+            if (menuVisible) {
+                int windowWidth = 0, windowHeight = 0;
+                if (m_Window != nullptr) {
+                    SDL_GetWindowSize(m_Window, &windowWidth, &windowHeight);
+                }
+                QMetaObject::invokeMethod(qmm, "injectMousePointerEvent",
+                                          Qt::QueuedConnection,
+                                          Q_ARG(int, static_cast<int>(QEvent::MouseButtonRelease)),
+                                          Q_ARG(int, event->x),
+                                          Q_ARG(int, event->y),
+                                          Q_ARG(int, static_cast<int>(sdlButtonToQt(event->button))),
+                                          Q_ARG(int, windowWidth),
+                                          Q_ARG(int, windowHeight));
+            }
+            return;
+        }
+    }
+
+    if (!isCaptureActive()) {
         if (event->button == SDL_BUTTON_LEFT && event->state == SDL_RELEASED &&
                 isMouseInVideoRegion(event->x, event->y)) {
             // Capture the mouse again if clicked when unbound.
@@ -70,12 +147,41 @@ void SdlInputHandler::handleMouseButtonEvent(SDL_MouseButtonEvent* event)
 
 void SdlInputHandler::handleMouseMotionEvent(SDL_MouseMotionEvent* event)
 {
-    if (!isCaptureActive()) {
-        // Not capturing
+    if (event->which == SDL_TOUCH_MOUSEID) {
+        // Ignore synthetic mouse events
         return;
     }
-    else if (event->which == SDL_TOUCH_MOUSEID) {
-        // Ignore synthetic mouse events
+
+    {
+        Session* sess = Session::get();
+        QuickMenuManager* qmm = sess ? sess->getQuickMenuManager() : nullptr;
+        if (qmm != nullptr && qmm->isVisible()) {
+            Sint32 x = event->x, y = event->y;
+            SDL_Event nextEvent;
+            while (SDL_PeepEvents(&nextEvent, 1, SDL_GETEVENT, SDL_MOUSEMOTION, SDL_MOUSEMOTION) > 0) {
+                if (nextEvent.motion.which != SDL_TOUCH_MOUSEID) {
+                    x = nextEvent.motion.x;
+                    y = nextEvent.motion.y;
+                }
+            }
+            int windowWidth = 0, windowHeight = 0;
+            if (m_Window != nullptr) {
+                SDL_GetWindowSize(m_Window, &windowWidth, &windowHeight);
+            }
+            QMetaObject::invokeMethod(qmm, "injectMousePointerEvent",
+                                      Qt::QueuedConnection,
+                                      Q_ARG(int, static_cast<int>(QEvent::MouseMove)),
+                                      Q_ARG(int, x),
+                                      Q_ARG(int, y),
+                                      Q_ARG(int, static_cast<int>(Qt::NoButton)),
+                                      Q_ARG(int, windowWidth),
+                                      Q_ARG(int, windowHeight));
+            return;
+        }
+    }
+
+    if (!isCaptureActive()) {
+        // Not capturing
         return;
     }
 
@@ -156,12 +262,46 @@ void SdlInputHandler::handleMouseMotionEvent(SDL_MouseMotionEvent* event)
 
 void SdlInputHandler::handleMouseWheelEvent(SDL_MouseWheelEvent* event)
 {
-    if (!isCaptureActive()) {
-        // Not capturing
+    if (event->which == SDL_TOUCH_MOUSEID) {
+        // Ignore synthetic mouse events
         return;
     }
-    else if (event->which == SDL_TOUCH_MOUSEID) {
-        // Ignore synthetic mouse events
+
+    {
+        Session* sess = Session::get();
+        QuickMenuManager* qmm = sess ? sess->getQuickMenuManager() : nullptr;
+        if (qmm != nullptr && qmm->isVisible()) {
+            int mouseX = 0, mouseY = 0;
+            SDL_GetMouseState(&mouseX, &mouseY);
+            int windowWidth = 0, windowHeight = 0;
+            if (m_Window != nullptr) {
+                SDL_GetWindowSize(m_Window, &windowWidth, &windowHeight);
+            }
+#if SDL_VERSION_ATLEAST(2, 0, 18)
+            double deltaX = event->preciseX * 120.0;
+            double deltaY = event->preciseY * 120.0;
+#else
+            double deltaX = event->x * 120.0;
+            double deltaY = event->y * 120.0;
+#endif
+            if (m_ReverseScrollDirection) {
+                deltaX = -deltaX;
+                deltaY = -deltaY;
+            }
+            QMetaObject::invokeMethod(qmm, "injectMouseWheelEvent",
+                                      Qt::QueuedConnection,
+                                      Q_ARG(int, mouseX),
+                                      Q_ARG(int, mouseY),
+                                      Q_ARG(double, deltaX),
+                                      Q_ARG(double, deltaY),
+                                      Q_ARG(int, windowWidth),
+                                      Q_ARG(int, windowHeight));
+            return;
+        }
+    }
+
+    if (!isCaptureActive()) {
+        // Not capturing
         return;
     }
 

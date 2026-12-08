@@ -27,6 +27,9 @@ QtObject {
     readonly property var accentOptions:  ["#00CCCC", "#7C8CF8", "#3ED598", "#F0A868"]
     // Bound to the saved preference (Settings > accent picker); persists across restarts.
     property int accentIndex: StreamingPreferences.uiAccentIndex
+    // 7" 1920x1080 handheld profile (ROG Xbox Ally RC73YA): higher pixel density and
+    // 120px shorter vertical budget than the 8" 1920x1200 reference canvas.
+    readonly property bool isCompact1080pHandheld: StreamingPreferences.isRogXboxAlly
     readonly property color accent:       accentOptions[accentIndex]
     readonly property color accentHi:     "#6ADDE7"  // accent gradient light stop / link hover
 
@@ -39,12 +42,12 @@ QtObject {
     // ---- Typography (families + sizes; weights per the type scale) ----
     readonly property string fontDisplay: "Sora"     // titles, card names, wordmark, all-caps labels
     readonly property string fontBody:    "Manrope"  // body + UI text
-    readonly property int sizeScreenTitle:  34
-    readonly property int sizeSectionTitle: 28
-    readonly property int sizeCardName:     27
-    readonly property int sizeBody:         16
-    readonly property int sizeLabel:        14
-    readonly property int sizeBadge:        13
+    readonly property int sizeScreenTitle:  isCompact1080pHandheld ? 32 : 34
+    readonly property int sizeSectionTitle: isCompact1080pHandheld ? 26 : 28
+    readonly property int sizeCardName:     isCompact1080pHandheld ? 26 : 27
+    readonly property int sizeBody:         isCompact1080pHandheld ? 18 : 16
+    readonly property int sizeLabel:        isCompact1080pHandheld ? 16 : 14
+    readonly property int sizeBadge:        isCompact1080pHandheld ? 14 : 13
     readonly property int sizeWordmark:     21
     readonly property real wordmarkSpacing: 3.0
     readonly property real badgeSpacing:    1.2
@@ -59,17 +62,17 @@ QtObject {
     readonly property int radiusBadge:      7
 
     // ---- Spacing ----
-    readonly property int screenPadX: 56
-    readonly property int screenPadY: 52
-    readonly property int headerH:    84
-    readonly property int footerH:    72
-    readonly property int cardGap:    32
-    readonly property int tileGap:    36
+    readonly property int screenPadX: isCompact1080pHandheld ? 44 : 56
+    readonly property int screenPadY: isCompact1080pHandheld ? 36 : 52
+    readonly property int headerH:    isCompact1080pHandheld ? 76 : 84
+    readonly property int footerH:    isCompact1080pHandheld ? 68 : 72
+    readonly property int cardGap:    isCompact1080pHandheld ? 28 : 32
+    readonly property int tileGap:    isCompact1080pHandheld ? 30 : 36
     readonly property int iconButton: 52
 
     // ---- Gamepad ergonomics ----
-    readonly property int minHitTarget: 56
-    readonly property int listRowH:     66
+    readonly property int minHitTarget: isCompact1080pHandheld ? 60 : 56
+    readonly property int listRowH:     isCompact1080pHandheld ? 68 : 66
     readonly property int buttonGlyphD: 30
 
     // ---- Focus ring recipe (2px accent border + 5px accent@22% glow + drop; focused fill = bgElev2) ----

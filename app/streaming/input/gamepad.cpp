@@ -585,23 +585,11 @@ void SdlInputHandler::handleControllerButtonEvent(SDL_ControllerButtonEvent* eve
         return;
     }
 
-    // Handle the configurable gamepad combo for the Quick Menu (default Select+L1+R1+Y)
+    // Handle the configurable gamepad combo for the Quick Menu (default Select+L1+R1+Y).
+    // Back paddles (M1/M2 -> PADDLE1_FLAG/PADDLE2_FLAG) are never auto-captured here so
+    // handheld paddles stay 100% free for games unless the user explicitly selects a
+    // paddle combo (QMGC_PADDLE1..4) in Settings (D9).
     bool quickMenuComboHit = (state->buttons == quickMenuComboMask());
-    // Vibemis: on paddle-equipped controllers (Legion Go,
-    // Xbox Elite, …) the back paddle P1 opens the Quick Menu OUT OF THE BOX — no Settings
-    // trip needed. Active only while the pref is still the default chord; explicitly
-    // choosing ANY combo in Settings (including another paddle) takes full control.
-    // Exact-match (clean P1 press, nothing else held), same rule as configured paddles.
-#if SDL_VERSION_ATLEAST(2, 0, 14)
-    if (!quickMenuComboHit && state->buttons == PADDLE1_FLAG && state->controller != nullptr) {
-        StreamingPreferences* qmPrefs = StreamingPreferences::get();
-        if (qmPrefs != nullptr &&
-                qmPrefs->quickMenuGamepadCombo == StreamingPreferences::QMGC_SELECT_LB_RB_Y &&
-                SDL_GameControllerHasButton(state->controller, SDL_CONTROLLER_BUTTON_PADDLE1)) {
-            quickMenuComboHit = true;
-        }
-    }
-#endif
     if (quickMenuComboHit) {
         SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
                     "Detected quick menu toggle gamepad combo");
@@ -806,7 +794,7 @@ void SdlInputHandler::handleControllerDeviceEvent(SDL_ControllerDeviceEvent* eve
         // enables the SDL sensors (gated on this same setting) and handleControllerSensorEvent()
         // forwards samples via LiSendControllerMotionEvent().
 #if SDL_VERSION_ATLEAST(2, 0, 14)
-        if (StreamingPreferences::get()->forwardMotionControls) {
+        if (auto prefs = StreamingPreferences::get(); prefs != nullptr && prefs->forwardMotionControls) {
             bool hasGyro = SDL_GameControllerHasSensor(controller, SDL_SENSOR_GYRO);
             bool hasAccel = SDL_GameControllerHasSensor(controller, SDL_SENSOR_ACCEL);
             SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
@@ -1081,7 +1069,7 @@ void SdlInputHandler::rumble(unsigned short controllerNumber, unsigned short low
     // Vibemis: client-side "suppress controller rumble" switch. When enabled, drop
     // host-driven rumble entirely (some users dislike rumble or want to save handheld battery).
     // Apollo can also disable rumble host-side; this is the always-available client control.
-    if (StreamingPreferences::get()->suppressControllerRumble) {
+    if (auto prefs = StreamingPreferences::get(); prefs != nullptr && prefs->suppressControllerRumble) {
         return;
     }
 
@@ -1144,7 +1132,7 @@ void SdlInputHandler::rumbleTriggers(uint16_t controllerNumber, uint16_t leftTri
     }
 
     // Vibemis: see rumble() — same client-side suppression switch for trigger rumble.
-    if (StreamingPreferences::get()->suppressControllerRumble) {
+    if (auto prefs = StreamingPreferences::get(); prefs != nullptr && prefs->suppressControllerRumble) {
         return;
     }
 
@@ -1168,7 +1156,8 @@ void SdlInputHandler::setMotionEventState(uint16_t controllerNumber, uint8_t mot
         // off, ignore the host's request to enable sensors — no gyro/accel is captured or
         // forwarded (privacy + avoids unwanted gyro-aim). Previously forwardMotionControls
         // only affected a log line.
-        if (!StreamingPreferences::get()->forwardMotionControls) {
+        auto prefs = StreamingPreferences::get();
+        if (prefs == nullptr || !prefs->forwardMotionControls) {
             reportRateHz = 0;
         }
         uint8_t reportPeriodMs = reportRateHz ? (1000 / reportRateHz) : 0;

@@ -1,4 +1,6 @@
 #include "vibemissettings.h"
+#include "backend/systemproperties.h"
+#include "streaming/vrrratepolicy.h"
 #include <QStandardPaths>
 #include <QDir>
 #include <QDebug>
@@ -25,6 +27,18 @@ VibemisSettings::VibemisSettings(QObject *parent)
     load();
 
     qDebug() << "VibemisSettings: Initialized with config at" << settingsPath;
+}
+
+VibemisSettings::VibemisSettings(QSettings *settings, QObject *parent)
+    : QObject(parent)
+    , m_settings(settings)
+{
+    if (m_settings && !m_settings->parent()) {
+        m_settings->setParent(this);
+    }
+
+    loadDefaults();
+    load();
 }
 
 VibemisSettings* VibemisSettings::instance()
@@ -100,9 +114,19 @@ void VibemisSettings::save()
 
 void VibemisSettings::load()
 {
+    loadForHardware(SystemProperties::isRogXboxAllyHardware());
+}
+
+void VibemisSettings::loadForHardware(bool isRogXboxAlly)
+{
     if (!m_settings) {
         return;
     }
+
+    const double defaultRefreshRate = isRogXboxAlly
+        ? static_cast<double>(VrrRatePolicy::vrrRateForRefresh(120))
+        : 60.0;
+    const bool defaultVirtualDisplay = isRogXboxAlly;
 
     qDebug() << "VibemisSettings: Loading settings";
 
@@ -129,10 +153,10 @@ void VibemisSettings::load()
     // Client-side display settings
     m_settings->beginGroup("ClientDisplay");
     m_fractionalRefreshRateEnabled = m_settings->value("fractionalRefreshRateEnabled", false).toBool();
-    m_customRefreshRate = m_settings->value("customRefreshRate", 60.0).toDouble();
+    m_customRefreshRate = m_settings->value("customRefreshRate", defaultRefreshRate).toDouble();
     m_resolutionScalingEnabled = m_settings->value("resolutionScalingEnabled", false).toBool();
     m_resolutionScaleFactor = m_settings->value("resolutionScaleFactor", 1.0).toDouble();
-    m_virtualDisplayEnabled = m_settings->value("virtualDisplayEnabled", false).toBool();
+    m_virtualDisplayEnabled = m_settings->value("virtualDisplayEnabled", defaultVirtualDisplay).toBool();
     m_settings->endGroup();
 
     // App ordering settings
@@ -180,6 +204,11 @@ void VibemisSettings::resetToDefaults()
 
 void VibemisSettings::loadDefaults()
 {
+    loadDefaultsForHardware(SystemProperties::isRogXboxAllyHardware());
+}
+
+void VibemisSettings::loadDefaultsForHardware(bool isRogXboxAlly)
+{
     // Clipboard sync defaults
     m_clipboardSyncEnabled = false;
     m_clipboardSyncBidirectional = true;
@@ -196,10 +225,12 @@ void VibemisSettings::loadDefaults()
 
     // Client-side display defaults
     m_fractionalRefreshRateEnabled = false;
-    m_customRefreshRate = 60.0;
+    m_customRefreshRate = isRogXboxAlly
+        ? static_cast<double>(VrrRatePolicy::vrrRateForRefresh(120))
+        : 60.0;
     m_resolutionScalingEnabled = false;
     m_resolutionScaleFactor = 1.0;
-    m_virtualDisplayEnabled = false;
+    m_virtualDisplayEnabled = isRogXboxAlly;
 
     // App ordering defaults
     m_customAppOrderingEnabled = false;

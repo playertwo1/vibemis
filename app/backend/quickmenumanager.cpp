@@ -39,7 +39,9 @@ enum KeyCombo {
 #include <QSurfaceFormat>
 #include <QImage>
 #include <QKeyEvent>
+#include <QMouseEvent>
 #include <QTimer>
+#include <QWheelEvent>
 #include <QWindow>
 #include <QUrl>
 #include <QDesktopServices>
@@ -82,6 +84,8 @@ QuickMenuManager::QuickMenuManager(QObject *parent)
     // still fits an 800px-tall surface. (A viewport-relative size is a follow-up.)
     , m_overlaySize(720, 600)
     , m_overlayReady(false)
+    , m_pressedMouseButtons(Qt::NoButton)
+    , m_pointerDragInMenu(false)
 {
     m_renderTimer = new QTimer(this);
     m_renderTimer->setInterval(kRenderIntervalMs);
@@ -171,6 +175,8 @@ void QuickMenuManager::setVisible(bool visible)
         // firing into a hidden menu (and doesn't resume on the next open).
         m_navRepeatTimer->stop();
         m_navRepeatKey = 0;
+        m_pressedMouseButtons = Qt::NoButton;
+        m_pointerDragInMenu = false;
         Session* session = Session::get();
         if (session) {
             session->getOverlayManager().setOverlayState(Overlay::OverlayQuickMenu, false);
@@ -389,6 +395,8 @@ void QuickMenuManager::teardownOverlayRenderer()
     m_glContext = nullptr;
 
     m_overlayReady = false;
+    m_pressedMouseButtons = Qt::NoButton;
+    m_pointerDragInMenu = false;
 }
 
 void QuickMenuManager::injectKey(int qtKey)
@@ -445,6 +453,182 @@ void QuickMenuManager::onNavRepeat()
     // After the first (initial-delay) fire, switch to the fast repeat cadence.
     if (m_navRepeatTimer->interval() != kNavRepeatMs) {
         m_navRepeatTimer->setInterval(kNavRepeatMs);
+    }
+}
+
+QRectF QuickMenuManager::overlayRectInWindow(const QSize &windowSize, const QSize &overlaySize)
+{
+    return QuickMenuOverlayCoords::overlayRectInWindow(windowSize, overlaySize);
+}
+
+QuickMenuOverlayCoords::HitTestResult QuickMenuManager::mapWindowPointToMenu(double winX, double winY,
+                                                                             const QSize &windowSize,
+                                                                             const QSize &overlaySize)
+{
+    return QuickMenuOverlayCoords::mapWindowPointToMenu(winX, winY, windowSize, overlaySize);
+}
+
+QuickMenuOverlayCoords::HitTestResult QuickMenuManager::mapNormalizedPointToMenu(double normX, double normY,
+                                                                                 const QSize &windowSize,
+                                                                                 const QSize &overlaySize)
+{
+    return QuickMenuOverlayCoords::mapNormalizedPointToMenu(normX, normY, windowSize, overlaySize);
+}
+
+QSize QuickMenuManager::effectiveWindowSize(const QSize &windowSizeOverride) const
+{
+    if (windowSizeOverride.isValid() && windowSizeOverride.width() > 0 && windowSizeOverride.height() > 0) {
+        return windowSizeOverride;
+    }
+    return m_windowGeometry.size();
+}
+
+QuickMenuOverlayCoords::HitTestResult QuickMenuManager::mapWindowPoint(double winX, double winY,
+                                                                       const QSize &windowSizeOverride) const
+{
+    return QuickMenuOverlayCoords::mapWindowPointToMenu(
+        winX, winY, effectiveWindowSize(windowSizeOverride), m_overlaySize);
+}
+
+QuickMenuOverlayCoords::HitTestResult QuickMenuManager::mapNormalizedPoint(double normX, double normY,
+                                                                           const QSize &windowSizeOverride) const
+{
+    return QuickMenuOverlayCoords::mapNormalizedPointToMenu(
+        normX, normY, effectiveWindowSize(windowSizeOverride), m_overlaySize);
+}
+
+void QuickMenuManager::injectTouchPointerEvent(int qEventType, double normX, double normY,
+                                               int windowWidth, int windowHeight)
+{
+    const QSize winSize = effectiveWindowSize(QSize(windowWidth, windowHeight));
+    if (!winSize.isValid() || winSize.width() <= 0 || winSize.height() <= 0) {
+        return;
+    }
+    deliverPointerEvent(qEventType,
+                        normX * winSize.width(),
+                        normY * winSize.height(),
+                        Qt::LeftButton,
+                        winSize);
+}
+
+void QuickMenuManager::injectMousePointerEvent(int qEventType, int winX, int winY,
+                                               int qtMouseButton,
+                                               int windowWidth, int windowHeight)
+{
+    deliverPointerEvent(qEventType,
+                        static_cast<double>(winX),
+                        static_cast<double>(winY),
+                        static_cast<Qt::MouseButton>(qtMouseButton),
+                        QSize(windowWidth, windowHeight));
+}
+
+void QuickMenuManager::injectMouseWheelEvent(int winX, int winY,
+                                             double angleDeltaX, double angleDeltaY,
+                                             int windowWidth, int windowHeight)
+{
+    if (!m_isVisible || !m_quickWindow) {
+        return;
+    }
+
+    const QuickMenuOverlayCoords::HitTestResult hit =
+        mapWindowPoint(static_cast<double>(winX),
+                       static_cast<double>(winY),
+                       QSize(windowWidth, windowHeight));
+    if (!hit.inside) {
+        return;
+    }
+
+    const QPoint angleDelta(qRound(angleDeltaX), qRound(angleDeltaY));
+    if (angleDelta.isNull()) {
+        return;
+    }
+
+    QWheelEvent wheelEvent(hit.localPos,
+                           hit.localPos,
+                           QPoint(),
+                           angleDelta,
+                           m_pressedMouseButtons,
+                           Qt::NoModifier,
+                           Qt::NoScrollPhase,
+                           false);
+    QCoreApplication::sendEvent(m_quickWindow, &wheelEvent);
+    renderToSurface();
+}
+
+void QuickMenuManager::deliverPointerEvent(int qEventType, double winX, double winY,
+                                           Qt::MouseButton button, const QSize &windowSizeOverride)
+{
+    if (!m_isVisible || !m_quickWindow) {
+        m_pressedMouseButtons = Qt::NoButton;
+        m_pointerDragInMenu = false;
+        return;
+    }
+
+    const QuickMenuOverlayCoords::HitTestResult hit =
+        mapWindowPoint(winX, winY, windowSizeOverride);
+
+    switch (static_cast<QEvent::Type>(qEventType)) {
+    case QEvent::MouseButtonPress: {
+        if (!hit.inside) {
+            m_pressedMouseButtons = Qt::NoButton;
+            m_pointerDragInMenu = false;
+            hide();
+            return;
+        }
+        m_pointerDragInMenu = true;
+        if (button != Qt::NoButton) {
+            m_pressedMouseButtons |= button;
+        }
+        QMouseEvent pressEvent(QEvent::MouseButtonPress,
+                               hit.localPos,
+                               hit.localPos,
+                               hit.localPos,
+                               button,
+                               m_pressedMouseButtons,
+                               Qt::NoModifier);
+        QCoreApplication::sendEvent(m_quickWindow, &pressEvent);
+        renderToSurface();
+        break;
+    }
+    case QEvent::MouseMove: {
+        if (!hit.inside && !m_pointerDragInMenu) {
+            return;
+        }
+        QMouseEvent moveEvent(QEvent::MouseMove,
+                              hit.localPos,
+                              hit.localPos,
+                              hit.localPos,
+                              Qt::NoButton,
+                              m_pressedMouseButtons,
+                              Qt::NoModifier);
+        QCoreApplication::sendEvent(m_quickWindow, &moveEvent);
+        renderToSurface();
+        break;
+    }
+    case QEvent::MouseButtonRelease: {
+        const bool wasDraggingInMenu = m_pointerDragInMenu;
+        if (button != Qt::NoButton) {
+            m_pressedMouseButtons &= ~button;
+        }
+        if (m_pressedMouseButtons == Qt::NoButton) {
+            m_pointerDragInMenu = false;
+        }
+        if (!hit.inside && !wasDraggingInMenu) {
+            return;
+        }
+        QMouseEvent releaseEvent(QEvent::MouseButtonRelease,
+                                 hit.localPos,
+                                 hit.localPos,
+                                 hit.localPos,
+                                 button,
+                                 m_pressedMouseButtons,
+                                 Qt::NoModifier);
+        QCoreApplication::sendEvent(m_quickWindow, &releaseEvent);
+        renderToSurface();
+        break;
+    }
+    default:
+        break;
     }
 }
 
@@ -937,17 +1121,16 @@ void QuickMenuManager::setWindow(QWindow *window)
 
 void QuickMenuManager::setWindowGeometry(int x, int y, int width, int height)
 {
-    // Positioning is handled by the renderer (centered); x/y are unused. But the SIZE matters:
-    // the menu renders into an offscreen FBO the renderers blit 1:1, so a fixed FBO on a large
-    // stream surface reads tiny (on-device data: a 720x600 FBO covered only ~29% of the
-    // 1536x960 overlay area on a 1920x1200 stream). Size the FBO to 80% of the stream
-    // window (10% margins), clamped to a sane floor, so the menu scales with the display and the
-    // QML lays out in the same coord space the user sees.
-    Q_UNUSED(x); Q_UNUSED(y);
+    // Positioning is handled by the renderer (centered), while x/y record the window's
+    // screen position and width/height drive both the offscreen FBO size and pointer
+    // hit-testing. Size the FBO to 80% of the stream window (10% margins), clamped to a
+    // sane floor, so the menu scales with the display and the QML lays out in the same
+    // coord space the user sees.
     if (width <= 0 || height <= 0) {
         return;
     }
-    QSize newSize(qMax(640, (width * 8) / 10), qMax(480, (height * 8) / 10));
+    m_windowGeometry = QRect(x, y, width, height);
+    QSize newSize = QuickMenuOverlayCoords::overlaySizeForWindow(m_windowGeometry.size());
     if (newSize == m_overlaySize) {
         return;
     }

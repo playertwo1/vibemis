@@ -49,10 +49,13 @@ class VibemisSettings : public QObject
 public:
     static VibemisSettings* instance();
     static VibemisSettings* create(QQmlEngine *qmlEngine, QJSEngine *jsEngine);
+    explicit VibemisSettings(QSettings *settings, QObject *parent = nullptr);
 
     Q_INVOKABLE void save();
     Q_INVOKABLE void load();
+    void loadForHardware(bool isRogXboxAlly);
     Q_INVOKABLE void resetToDefaults();
+    void loadDefaultsForHardware(bool isRogXboxAlly);
 
     // Clipboard sync getters/setters
     bool clipboardSyncEnabled() const { return m_clipboardSyncEnabled; }

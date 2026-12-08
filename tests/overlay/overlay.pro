@@ -12,6 +12,10 @@ overlayplacement.file = $$PWD/overlayplacement.pro
 # (active decoder, driver vendor, negotiated RFI state).
 decoderstatus.file = $$PWD/decoderstatus.pro
 
+# Vibemis (A2.4): coverage for Quick Menu coordinate mapping and hit-testing.
+quickmenuhittest.file = $$PWD/quickmenuhittest.pro
+
 SUBDIRS += \
     overlayplacement \
-    decoderstatus
+    decoderstatus \
+    quickmenuhittest

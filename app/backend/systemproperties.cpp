@@ -22,6 +22,7 @@ SystemProperties::SystemProperties()
     // These MEMBER-backed Q_PROPERTYs were declared but never assigned, leaving them
     // uninitialized — QML read garbage. Initialize both.
     isSteamDeck = isSteamDeckOrGamescope();
+    m_isRogXboxAlly = isRogXboxAllyHardware();
     hasVulkanHdr = false;
     hasDesktopEnvironment = WMUtils::isRunningDesktopEnvironment();
     isRunningWayland = WMUtils::isRunningWayland();

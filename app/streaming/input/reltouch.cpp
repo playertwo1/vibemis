@@ -1,8 +1,11 @@
 #include "input.h"
+#include "streaming/session.h"
 
 #include <Limelight.h>
 #include "SDL_compat.h"
 
+#include <QEvent>
+#include <QSet>
 #include <QtMath>
 
 // How long the mouse button will be pressed for a tap to click gesture
@@ -46,6 +49,70 @@ Uint32 SdlInputHandler::dragTimerCallback(Uint32, void *param)
 
 void SdlInputHandler::handleRelativeFingerEvent(SDL_TouchFingerEvent* event)
 {
+    static QSet<SDL_FingerID> s_MenuConsumedFingers;
+    static const SdlInputHandler* s_LastHandler = nullptr;
+    if (s_LastHandler != this) {
+        s_MenuConsumedFingers.clear();
+        s_LastHandler = this;
+    }
+
+    Session* sess = Session::get();
+    QuickMenuManager* qmm = sess ? sess->getQuickMenuManager() : nullptr;
+    const bool menuVisible = (qmm != nullptr && qmm->isVisible());
+
+    if (event->type == SDL_FINGERDOWN && menuVisible) {
+        s_MenuConsumedFingers.insert(event->fingerId);
+        int windowWidth = 0, windowHeight = 0;
+        if (m_Window != nullptr) {
+            SDL_GetWindowSize(m_Window, &windowWidth, &windowHeight);
+        }
+        QMetaObject::invokeMethod(qmm, "injectTouchPointerEvent",
+                                  Qt::QueuedConnection,
+                                  Q_ARG(int, static_cast<int>(QEvent::MouseButtonPress)),
+                                  Q_ARG(double, static_cast<double>(event->x)),
+                                  Q_ARG(double, static_cast<double>(event->y)),
+                                  Q_ARG(int, windowWidth),
+                                  Q_ARG(int, windowHeight));
+        return;
+    }
+    if (event->type == SDL_FINGERMOTION) {
+        if (s_MenuConsumedFingers.contains(event->fingerId)) {
+            if (menuVisible) {
+                int windowWidth = 0, windowHeight = 0;
+                if (m_Window != nullptr) {
+                    SDL_GetWindowSize(m_Window, &windowWidth, &windowHeight);
+                }
+                QMetaObject::invokeMethod(qmm, "injectTouchPointerEvent",
+                                          Qt::QueuedConnection,
+                                          Q_ARG(int, static_cast<int>(QEvent::MouseMove)),
+                                          Q_ARG(double, static_cast<double>(event->x)),
+                                          Q_ARG(double, static_cast<double>(event->y)),
+                                          Q_ARG(int, windowWidth),
+                                          Q_ARG(int, windowHeight));
+            }
+            return;
+        }
+        if (menuVisible) {
+            return;
+        }
+    }
+    if (event->type == SDL_FINGERUP && s_MenuConsumedFingers.remove(event->fingerId)) {
+        if (menuVisible) {
+            int windowWidth = 0, windowHeight = 0;
+            if (m_Window != nullptr) {
+                SDL_GetWindowSize(m_Window, &windowWidth, &windowHeight);
+            }
+            QMetaObject::invokeMethod(qmm, "injectTouchPointerEvent",
+                                      Qt::QueuedConnection,
+                                      Q_ARG(int, static_cast<int>(QEvent::MouseButtonRelease)),
+                                      Q_ARG(double, static_cast<double>(event->x)),
+                                      Q_ARG(double, static_cast<double>(event->y)),
+                                      Q_ARG(int, windowWidth),
+                                      Q_ARG(int, windowHeight));
+        }
+        return;
+    }
+
     int fingerIndex = -1;
 
     // Observations on Windows 10: x and y appear to be relative to 0,0 of the window client area.

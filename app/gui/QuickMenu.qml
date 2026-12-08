@@ -25,7 +25,13 @@ Rectangle {
     opacity: 1.0
     
     // Menu state management
-    property string currentMenu: "main"  // "main" or "server_commands"
+    property string currentMenu: "main"  // "main", "server_commands", or "text_send"
+    onCurrentMenuChanged: {
+        if (currentMenu !== "text_send") {
+            menuListView.currentIndex = 0
+            menuListView.positionViewAtIndex(0, ListView.Beginning)
+        }
+    }
     
     // Toast notification system
     property string toastMessage: ""
@@ -58,15 +64,19 @@ Rectangle {
             if (currentMenu === "text_send") {
                 if (typeof quickMenuManager !== 'undefined') quickMenuManager.setTextInputActive(false)
                 currentMenu = "main"
+                quickMenu.forceActiveFocus()
             } else if (currentMenu !== "main") {
                 currentMenu = "main"
+                quickMenu.forceActiveFocus()
             } else {
                 closeMenu()
             }
         } else if (event.key === Qt.Key_Up) {
             menuListView.decrementCurrentIndex()
+            menuListView.positionViewAtIndex(menuListView.currentIndex, ListView.Contain)
         } else if (event.key === Qt.Key_Down) {
             menuListView.incrementCurrentIndex()
+            menuListView.positionViewAtIndex(menuListView.currentIndex, ListView.Contain)
         } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
             executeCurrentItem()
         }
@@ -121,11 +131,11 @@ Rectangle {
             // top. incrementCurrentIndex()/decrementCurrentIndex() (called from the root
             // Keys.onPressed below) honor this flag directly.
             keyNavigationWraps: true
-            // Keep the keyboard/gamepad-selected row scrolled into view.
+            // Keep the keyboard/gamepad-selected row scrolled into view via
+            // positionViewAtIndex() in Keys.onPressed rather than ApplyRange, so
+            // touch-drag and wheel scrolling are free to browse without snapping back.
             highlightMoveDuration: 0
-            highlightRangeMode: ListView.ApplyRange
-            preferredHighlightBegin: 0
-            preferredHighlightEnd: height
+            highlightRangeMode: ListView.NoHighlightRange
 
             model: currentMenu === "main" ? mainMenuModel : serverCommandsModel
             
@@ -137,6 +147,8 @@ Rectangle {
                 // scrolls (d-pad repeat / left stick), so the extra height is fine.
                 height: 70
                 flat: true
+                hoverEnabled: true
+                focusPolicy: Qt.NoFocus
 
                 // Highlight the keyboard/gamepad-selected row, not just mouse hover, so
                 // controller navigation is visible in Game Mode.
@@ -159,6 +171,9 @@ Rectangle {
                 }
 
                 onClicked: {
+                    if (menuListView.currentIndex !== index) {
+                        menuListView.currentIndex = index
+                    }
                     executeAction(model.action)
                 }
 
@@ -233,6 +248,7 @@ Rectangle {
                 font.family: VbTokens.fontBody
                 font.pixelSize: 16
                 selectByMouse: true
+                activeFocusOnPress: true
                 // Keep typed text inside the styled border — the field fills
                 // width with a bordered background but had no clip and no horizontal
                 // padding, so long text ran to/past the border edge.
@@ -259,12 +275,17 @@ Rectangle {
                 Button {
                     text: qsTr("Send")
                     Layout.fillWidth: true
+                    focusPolicy: Qt.NoFocus
                     enabled: sendTextField.text.length > 0
                     onClicked: quickMenu.sendTypedText()
                 }
                 Button {
                     text: qsTr("Clear")
-                    onClicked: sendTextField.text = ""
+                    focusPolicy: Qt.NoFocus
+                    onClicked: {
+                        sendTextField.text = ""
+                        sendTextField.forceActiveFocus()
+                    }
                 }
             }
 
@@ -354,10 +375,15 @@ Rectangle {
             MouseArea {
                 anchors.fill: parent
                 onClicked: {
-                    if (currentMenu === "main") {
+                    if (currentMenu === "text_send") {
+                        if (typeof quickMenuManager !== 'undefined') quickMenuManager.setTextInputActive(false)
+                        currentMenu = "main"
+                        quickMenu.forceActiveFocus()
+                    } else if (currentMenu === "main") {
                         closeMenu()
                     } else {
                         currentMenu = "main"
+                        quickMenu.forceActiveFocus()
                     }
                 }
             }
@@ -577,6 +603,7 @@ Rectangle {
         }
         quickMenuManager.setTextInputActive(false)
         currentMenu = "main"
+        quickMenu.forceActiveFocus()
     }
 
     Timer {

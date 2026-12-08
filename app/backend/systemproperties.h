@@ -1,7 +1,9 @@
 #pragma once
 
+#include <QFile>
 #include <QObject>
 #include <QRect>
+#include <QString>
 
 class SystemProperties : public QObject
 {
@@ -29,6 +31,7 @@ public:
     Q_PROPERTY(bool supportsHdr MEMBER supportsHdr CONSTANT)
     Q_PROPERTY(bool usesMaterial3Theme MEMBER usesMaterial3Theme CONSTANT)
     Q_PROPERTY(bool isSteamDeck MEMBER isSteamDeck CONSTANT)
+    Q_PROPERTY(bool isRogXboxAlly READ isRogXboxAlly CONSTANT)
     Q_PROPERTY(bool hasVulkanHdr MEMBER hasVulkanHdr CONSTANT)
 
     Q_INVOKABLE void refreshDisplays();
@@ -49,6 +52,44 @@ public:
     
     static bool isSteamDeckOrGamescope();
     static bool hasVulkanHdrSupport();
+
+    bool isRogXboxAlly() const { return m_isRogXboxAlly; }
+
+    /**
+     * @brief Identify ASUS ROG Xbox Ally (RC73YA) from DMI board/product strings.
+     */
+    static bool isRogXboxAllyHardware(const QString& boardName, const QString& productName)
+    {
+        const QString board = boardName.trimmed();
+        const QString product = productName.trimmed();
+        if (board.contains(QStringLiteral("RC73YA"), Qt::CaseInsensitive) ||
+            product.contains(QStringLiteral("RC73YA"), Qt::CaseInsensitive)) {
+            return true;
+        }
+        return product.compare(QStringLiteral("ROG Xbox Ally"), Qt::CaseInsensitive) == 0;
+    }
+
+    /**
+     * @brief Detect ASUS ROG Xbox Ally (RC73YA) on Linux via sysfs DMI attributes.
+     */
+    static bool isRogXboxAllyHardware()
+    {
+#ifdef Q_OS_LINUX
+        auto readDmiField = [](const char* path) -> QString {
+            QFile file(QString::fromLatin1(path));
+            if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+                return QString();
+            }
+            return QString::fromUtf8(file.readAll()).trimmed();
+        };
+
+        return isRogXboxAllyHardware(
+            readDmiField("/sys/devices/virtual/dmi/id/board_name"),
+            readDmiField("/sys/devices/virtual/dmi/id/product_name"));
+#else
+        return false;
+#endif
+    }
 
 signals:
     void unmappedGamepadsChanged();
@@ -77,6 +118,7 @@ private:
     bool supportsHdr;
     bool usesMaterial3Theme;
     bool isSteamDeck;
+    bool m_isRogXboxAlly;
     bool hasVulkanHdr;
 };
 

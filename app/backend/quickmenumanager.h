@@ -1,8 +1,90 @@
 #pragma once
 
+#include <QPointF>
+#include <QRect>
+#include <QRectF>
+#include <QSize>
+#include <QtGlobal>
+
+// Pure, dependency-free coordinate conversion and hit-test helpers for the
+// Quick Menu overlay. Shared by QuickMenuManager and the headless unit tests
+// in tests/overlay/ without pulling in QQmlEngine, OpenGL, SDL, or Session.
+namespace QuickMenuOverlayCoords {
+
+struct HitTestResult
+{
+    bool inside = false;
+    QPointF localPos;
+};
+
+// Matches QuickMenuManager::setWindowGeometry(): 80% of the window size, floored at 640x480.
+inline QSize overlaySizeForWindow(const QSize &windowSize)
+{
+    if (!windowSize.isValid() || windowSize.width() <= 0 || windowSize.height() <= 0) {
+        return QSize();
+    }
+    return QSize(qMax(640, (windowSize.width() * 8) / 10),
+                 qMax(480, (windowSize.height() * 8) / 10));
+}
+
+// Centered rectangle of the Quick Menu overlay inside the window client area,
+// matching OverlayPlacement::centered() and the sdlvid/eglvid/vaapi/plvk renderers.
+// Clamps top-left to (0, 0) if the overlay exceeds the window.
+inline QRectF overlayRectInWindow(const QSize &windowSize, const QSize &overlaySize)
+{
+    if (!windowSize.isValid() || windowSize.width() <= 0 || windowSize.height() <= 0 ||
+        !overlaySize.isValid() || overlaySize.width() <= 0 || overlaySize.height() <= 0) {
+        return QRectF();
+    }
+
+    const qreal originX = qMax<qreal>(0.0, (windowSize.width() - overlaySize.width()) / 2.0);
+    const qreal originY = qMax<qreal>(0.0, (windowSize.height() - overlaySize.height()) / 2.0);
+    return QRectF(originX, originY, overlaySize.width(), overlaySize.height());
+}
+
+// Converts window-client coordinates (winX, winY) to offscreen QQuickWindow local
+// coordinates and hit-tests against the rendered Quick Menu overlay rect.
+inline HitTestResult mapWindowPointToMenu(double winX, double winY,
+                                          const QSize &windowSize,
+                                          const QSize &overlaySize)
+{
+    HitTestResult result;
+    const QRectF menuRect = overlayRectInWindow(windowSize, overlaySize);
+    if (menuRect.isEmpty()) {
+        return result;
+    }
+
+    result.localPos = QPointF(winX - menuRect.x(), winY - menuRect.y());
+
+    const bool inWindow = (winX >= 0.0 && winX < windowSize.width() &&
+                           winY >= 0.0 && winY < windowSize.height());
+    const bool inOverlay = (result.localPos.x() >= 0.0 && result.localPos.x() < overlaySize.width() &&
+                            result.localPos.y() >= 0.0 && result.localPos.y() < overlaySize.height());
+    result.inside = inWindow && inOverlay;
+    return result;
+}
+
+// Converts normalized window coordinates (normX, normY in [0, 1]) to offscreen
+// QQuickWindow local coordinates and hit-tests against the rendered Quick Menu rect.
+inline HitTestResult mapNormalizedPointToMenu(double normX, double normY,
+                                              const QSize &windowSize,
+                                              const QSize &overlaySize)
+{
+    if (!windowSize.isValid() || windowSize.width() <= 0 || windowSize.height() <= 0) {
+        return HitTestResult{};
+    }
+    return mapWindowPointToMenu(normX * windowSize.width(),
+                                normY * windowSize.height(),
+                                windowSize,
+                                overlaySize);
+}
+
+} // namespace QuickMenuOverlayCoords
+
+#ifndef QUICKMENU_PURE_COORDS_ONLY
+
 #include <QObject>
 #include <QQmlEngine>
-#include <QSize>
 
 #include <atomic>
 
@@ -81,6 +163,33 @@ public:
     Q_INVOKABLE void injectNavKey(int qtKey);
     Q_INVOKABLE void stopNavRepeat(int qtKey);
 
+    // Pure coordinate mapping and hit-test helpers for translating window/normalized
+    // pointer positions into offscreen m_quickWindow coordinates.
+    static QRectF overlayRectInWindow(const QSize &windowSize, const QSize &overlaySize);
+    static QuickMenuOverlayCoords::HitTestResult mapWindowPointToMenu(double winX, double winY,
+                                                                      const QSize &windowSize,
+                                                                      const QSize &overlaySize);
+    static QuickMenuOverlayCoords::HitTestResult mapNormalizedPointToMenu(double normX, double normY,
+                                                                          const QSize &windowSize,
+                                                                          const QSize &overlaySize);
+
+    QuickMenuOverlayCoords::HitTestResult mapWindowPoint(double winX, double winY,
+                                                         const QSize &windowSizeOverride = QSize()) const;
+    QuickMenuOverlayCoords::HitTestResult mapNormalizedPoint(double normX, double normY,
+                                                             const QSize &windowSizeOverride = QSize()) const;
+
+    // Thread-safe pointer/touch/wheel event injection called from the SDL input thread
+    // via Qt::QueuedConnection. Events inside the menu deliver synthetic QMouseEvent /
+    // QWheelEvent to m_quickWindow and re-render; a press outside closes the menu via hide().
+    Q_INVOKABLE void injectTouchPointerEvent(int qEventType, double normX, double normY,
+                                             int windowWidth = 0, int windowHeight = 0);
+    Q_INVOKABLE void injectMousePointerEvent(int qEventType, int winX, int winY,
+                                             int qtMouseButton,
+                                             int windowWidth = 0, int windowHeight = 0);
+    Q_INVOKABLE void injectMouseWheelEvent(int winX, int winY,
+                                           double angleDeltaX, double angleDeltaY,
+                                           int windowWidth = 0, int windowHeight = 0);
+
     // Deliver typed text into the offscreen menu's focused TextField
     // (called from the SDL keyboard handler when text input is active), and send an
     // assembled string to the host as UTF-8 text via LiSendUtf8TextEvent.
@@ -134,10 +243,12 @@ public:
     void setServerCommandManager(ServerCommandManager *manager);
     void setClipboardManager(ClipboardManager *manager);
 
-    // Window management (legacy hooks kept for the Session call sites; geometry is no
-    // longer used for positioning since the menu is centered by the renderer).
+    // Window management (hooks from Session; tracks window geometry for overlay
+    // sizing and pointer hit-testing).
     void setWindow(QWindow *window);
     void setWindowGeometry(int x, int y, int width, int height);
+    QRect windowGeometry() const { return m_windowGeometry; }
+    QSize overlaySize() const { return m_overlaySize; }
 
     ServerCommandManager* serverCommandManager() const { return m_serverCommandManager; }
 
@@ -173,6 +284,9 @@ private:
     bool initOverlayRenderer();
     void teardownOverlayRenderer();
     void sendKeyCombo(int keyCombo);
+    QSize effectiveWindowSize(const QSize &windowSizeOverride) const;
+    void deliverPointerEvent(int qEventType, double winX, double winY,
+                             Qt::MouseButton button, const QSize &windowSizeOverride);
 
     // Read from the SDL input thread (gamepad/keyboard intercepts)
     // while written on the Qt main thread — must be atomic.
@@ -198,11 +312,16 @@ private:
     QQuickItem *m_rootItem;
     QOpenGLFramebufferObject *m_fbo;
     QTimer *m_renderTimer;
+    QRect m_windowGeometry;
     QSize m_overlaySize;
     bool m_overlayReady;
+    Qt::MouseButtons m_pressedMouseButtons;
+    bool m_pointerDragInMenu;
 
     // Gamepad nav auto-repeat. m_navRepeatKey is the Qt::Key currently held (0 = none);
     // all access is on the Qt main thread (queued from the SDL thread), so no atomic is needed.
     QTimer *m_navRepeatTimer;
     int m_navRepeatKey;
 };
+
+#endif // QUICKMENU_PURE_COORDS_ONLY
