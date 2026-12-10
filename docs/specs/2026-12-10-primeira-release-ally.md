@@ -2,6 +2,10 @@
 
 **Estado:** especificação para implementação ou estudo. Este PR não muda o comportamento do aplicativo.
 
+## Bloqueado: Vibemis não abre ou fecha sozinho no SteamOS
+
+Não preparar distribuição pública enquanto a [correção de abertura no SteamOS (#1)](https://github.com/playertwo1/vibemis/pull/1) não estiver validada na Ally, em Desktop e Modo Jogo. O mesmo SHA e checksum testados devem ser os do candidato. A compilação sem publicação pode apoiar o diagnóstico, mas não autoriza tag, release, merge ou instalação remota. Atenção: push de código na branch padrão pode acionar uma alpha; preparar mudanças apenas em branch isolada e usar validação sem publicação quando autorizada. Depois do gate de abertura, executar rollback e a sessão de streaming prevista abaixo.
+
 ## Início: evidência e escopo
 
 O fork usa `vibemis-main` e contém o commit `e436e7aab` para a Ally. Não há GitHub Release no fork; os links de download do upstream não entregam este build.
