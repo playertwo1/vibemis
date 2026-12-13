@@ -277,7 +277,7 @@ jobs:
           rc=0
           # Named explicitly for the same reason as the VRR list above: a target
           # dropping out of overlay.pro must fail the job, not silently shrink it.
-          for t in tst_decoderstatus tst_overlayplacement; do
+          for t in tst_decoderstatus tst_overlayplacement tst_quickmenuhittest; do
             bin=$(find "$GITHUB_WORKSPACE" -type f -name "$t" -perm -u+x -print -quit)
             if [ -z "$bin" ]; then
               echo "::error title=Overlay test binary missing::$t was not built — did it drop out of tests/overlay/overlay.pro?"
@@ -297,7 +297,21 @@ jobs:
             echo "- Overlay test suite FAILED" >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
-          echo "- Overlay test suite: both binaries passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Overlay test suite: all three binaries passed" >> "$GITHUB_STEP_SUMMARY"
+
+      # tst_allyprofile (ROG Xbox Ally hardware detection and first-launch defaults)
+      # is a standalone project outside tests/tests.pro. It needs only qtbase,
+      # qtdeclarative and SDL2, all installed above.
+      - name: Build and run the Ally profile test
+        run: |
+          set -Eeuo pipefail
+          export QT_QPA_PLATFORM=offscreen
+          mkdir -p build-allyprofile-test
+          cd build-allyprofile-test
+          qmake6 "$GITHUB_WORKSPACE/tests/settings-ia/allyprofile.pro"
+          make -j"$(nproc)"
+          ./tst_allyprofile
+          echo "- Ally profile test: passed" >> "$GITHUB_STEP_SUMMARY"
 
       # tests/keyboard covers the table that turns one local key press into the
       # keyboard event the host receives (app/streaming/input/keyremotemap.h).
