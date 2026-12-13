@@ -3,6 +3,7 @@
 #
 # Usage:
 #   ./scripts/deploy-ally-appimage.sh [--remove-old | --keep-old] /path/to/Vibemis-<version>-x86_64.AppImage
+#   ./scripts/deploy-ally-appimage.sh --rollback
 #
 # Steps:
 #   1. Pre-flight verification of the candidate AppImage (before touching existing install):
@@ -12,30 +13,43 @@
 #        * apprun-hooks/00-steam-overlay-guard.sh and apprun-hooks/01-libva-driver-paths.sh present
 #        * libplacebo.so.* present
 #      - Runs smoke test (--appimage-extract-and-run --help / --version)
-#   2. Atomic installation to ~/Applications/Vibemis.AppImage (staging + mv)
+#   2. Atomic installation to ~/Applications/Vibemis.AppImage (staging + mv). The version
+#      being replaced is first copied to ~/backups/vibemis/<sha256>.AppImage and verified;
+#      if that fails, the active executable is not touched.
 #   3. Updates ~/.local/share/applications/vibemis.desktop, icon, and Steam artwork (if available)
 #   4. Backs up ~/Downloads/Vibemis-0.5.0-x86_64.AppImage (if present) to
 #      ~/backups/steamos-pre-opt/home/Vibemis-0.5.0-x86_64.AppImage and removes the old file
 #      (default, or controlled by --remove-old / --keep-old) only after smoke-test & install pass.
+#      It is removed only if the stored backup is byte-identical to it.
+#
+# Rollback (--rollback): restores, byte for byte, the version the last deploy replaced.
+# The install path and the .desktop entry do not change. Close Vibemis first.
 
 set -euo pipefail
 
 REMOVE_OLD=1
+ROLLBACK=0
 NEW_APPIMAGE=""
 
 usage() {
     cat <<'EOF'
 Usage: deploy-ally-appimage.sh [--remove-old | --keep-old] <path-to-AppImage>
+       deploy-ally-appimage.sh --rollback
 
 Options:
   --remove-old   Remove ~/Downloads/Vibemis-0.5.0-x86_64.AppImage after backup & smoke-test (default)
   --keep-old     Keep ~/Downloads/Vibemis-0.5.0-x86_64.AppImage after backup
+  --rollback     Restore the version replaced by the last deploy
   -h, --help     Show this help message
 EOF
 }
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
+        --rollback)
+            ROLLBACK=1
+            shift
+            ;;
         --remove-old)
             REMOVE_OLD=1
             shift
@@ -65,6 +79,80 @@ while [ "$#" -gt 0 ]; do
     esac
 done
 
+APP_DIR="$HOME/Applications"
+DEST="$APP_DIR/Vibemis.AppImage"
+BACKUP_ROOT="$HOME/backups/vibemis"
+ROLLBACK_POINTER="$BACKUP_ROOT/rollback.sha256"
+TMP_DIR=""
+STAGING_FILE=""
+NEW_STAGING=""
+
+cleanup() {
+    for f in "$STAGING_FILE" "$NEW_STAGING"; do
+        if [ -n "$f" ]; then
+            rm -f "$f"
+        fi
+    done
+    if [ -n "$TMP_DIR" ] && [ -d "$TMP_DIR" ]; then
+        rm -rf "$TMP_DIR"
+    fi
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+die() {
+    echo "ERROR: $*" >&2
+    exit 1
+}
+
+sha_of() {
+    sha256sum < "$1" | awk '{print $1}'
+}
+
+# stage_copy <source> <destination> <sha256>: copies into a temporary file next to
+# the destination, verifies it and leaves its path in STAGING_FILE.
+stage_copy() {
+    STAGING_FILE="$(dirname "$2")/.$(basename "$2").tmp.$$"
+    cp -f "$1" "$STAGING_FILE" || return 1
+    [ "$(sha_of "$STAGING_FILE")" = "$3" ] || return 1
+    chmod +x "$STAGING_FILE"
+}
+
+# Same, then renames over the destination: it only ever holds a complete file.
+verified_copy() {
+    stage_copy "$1" "$2" "$3" || return 1
+    mv -f "$STAGING_FILE" "$2" || return 1
+    STAGING_FILE=""
+}
+
+# Keeps a verified copy of the active install, named by its own checksum, and
+# leaves that checksum in ACTIVE_SHA. Older copies are never deleted.
+backup_active() {
+    mkdir -p "$BACKUP_ROOT" || return 1
+    ACTIVE_SHA="$(sha_of "$DEST")" || return 1
+    local copy="$BACKUP_ROOT/$ACTIVE_SHA.AppImage"
+    if [ -f "$copy" ] && [ "$(sha_of "$copy")" = "$ACTIVE_SHA" ]; then
+        return 0
+    fi
+    verified_copy "$DEST" "$copy" "$ACTIVE_SHA"
+}
+
+if [ "$ROLLBACK" = 1 ]; then
+    [ -z "$NEW_APPIMAGE" ] || die "--rollback takes no AppImage argument"
+    [ -f "$ROLLBACK_POINTER" ] || die "nothing to roll back to ($ROLLBACK_POINTER not found)"
+    WANTED="$(cat "$ROLLBACK_POINTER")"
+    SOURCE="$BACKUP_ROOT/$WANTED.AppImage"
+    [ -f "$SOURCE" ] || die "backup missing: $SOURCE"
+    [ "$(sha_of "$SOURCE")" = "$WANTED" ] || die "backup is corrupted (SHA-256 mismatch): $SOURCE"
+    mkdir -p "$APP_DIR"
+    if [ -e "$DEST" ]; then
+        backup_active || die "could not back up the active version; nothing was changed"
+    fi
+    verified_copy "$SOURCE" "$DEST" "$WANTED" || die "restore failed; the active version was not changed"
+    echo "Restored $DEST (SHA-256 $WANTED)"
+    exit 0
+fi
+
 if [ -z "$NEW_APPIMAGE" ]; then
     echo "ERROR: Missing AppImage path argument." >&2
     usage >&2
@@ -79,18 +167,8 @@ fi
 NEW_APPIMAGE_ABS="$(cd "$(dirname "$NEW_APPIMAGE")" && pwd)/$(basename "$NEW_APPIMAGE")"
 chmod +x "$NEW_APPIMAGE_ABS"
 
+CANDIDATE_SHA="$(sha_of "$NEW_APPIMAGE_ABS")"
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/vibemis-deploy.XXXXXX")"
-STAGING_FILE=""
-
-cleanup() {
-    if [ -n "$STAGING_FILE" ] && [ -e "$STAGING_FILE" ]; then
-        rm -f "$STAGING_FILE"
-    fi
-    if [ -n "$TMP_DIR" ] && [ -d "$TMP_DIR" ]; then
-        rm -rf "$TMP_DIR"
-    fi
-}
-trap cleanup EXIT INT TERM
 
 echo "[1/4] Extracting AppImage for pre-flight verification..."
 (
@@ -137,8 +215,6 @@ if ! "$NEW_APPIMAGE_ABS" --appimage-extract-and-run --help >/dev/null 2>&1; then
     fi
 fi
 
-APP_DIR="$HOME/Applications"
-DEST="$APP_DIR/Vibemis.AppImage"
 ICON_DIR="$HOME/.local/share/icons/hicolor/256x256/apps"
 DESKTOP_DIR="$HOME/.local/share/applications"
 DESKTOP_FILE="$DESKTOP_DIR/vibemis.desktop"
@@ -146,11 +222,25 @@ DESKTOP_FILE="$DESKTOP_DIR/vibemis.desktop"
 mkdir -p "$APP_DIR" "$ICON_DIR" "$DESKTOP_DIR"
 
 echo "[3/4] Installing atomically to $DEST ..."
-STAGING_FILE="$APP_DIR/.Vibemis.AppImage.tmp.$$"
-cp -f "$NEW_APPIMAGE_ABS" "$STAGING_FILE"
-chmod +x "$STAGING_FILE"
-mv -f "$STAGING_FILE" "$DEST"
-STAGING_FILE=""
+ROLLBACK_STATUS="unchanged"
+if [ -f "$DEST" ] && [ "$(sha_of "$DEST")" = "$CANDIDATE_SHA" ]; then
+    # Same bytes already active: keep the rollback slot pointing at the previous one.
+    chmod +x "$DEST"
+else
+    # Stage the candidate first, so a copy failure changes nothing at all.
+    stage_copy "$NEW_APPIMAGE_ABS" "$DEST" "$CANDIDATE_SHA" \
+        || die "copying the candidate failed; the active version was not changed"
+    NEW_STAGING="$STAGING_FILE"
+    STAGING_FILE=""
+    if [ -e "$DEST" ] || [ -L "$DEST" ]; then
+        backup_active || die "backup of the active version failed; it was not touched"
+        printf '%s\n' "$ACTIVE_SHA" > "$ROLLBACK_POINTER.tmp"
+        mv -f "$ROLLBACK_POINTER.tmp" "$ROLLBACK_POINTER"
+        ROLLBACK_STATUS="$BACKUP_ROOT/$ACTIVE_SHA.AppImage"
+    fi
+    mv -f "$NEW_STAGING" "$DEST"
+    NEW_STAGING=""
+fi
 
 ICON_LINE="vibemis"
 EXTRACTED_ICON="$EXTRACT_ROOT/usr/share/icons/hicolor/256x256/apps/vibemis.png"
@@ -205,7 +295,7 @@ if [ -e "$OLD_APPIMAGE" ] || [ -L "$OLD_APPIMAGE" ]; then
         OLD_ACTION="backup-already-exists"
     fi
 
-    if [ "$REMOVE_OLD" = 1 ]; then
+    if [ "$REMOVE_OLD" = 1 ] && cmp -s "$OLD_APPIMAGE" "$BACKUP_FILE"; then
         rm -f "$OLD_APPIMAGE"
         OLD_ACTION="${OLD_ACTION}+removed"
     else
@@ -220,6 +310,8 @@ echo "=== Vibemis Ally Deploy Summary ==="
 echo "Source      : $NEW_APPIMAGE_ABS"
 echo "Installed   : $DEST"
 echo "SHA-256     : $SHA256"
+echo "Previous    : $ROLLBACK_STATUS"
+echo "Rollback    : $0 --rollback"
 echo "Desktop     : $DESKTOP_FILE"
 echo "Icon        : $ICON_LINE"
 echo "Steam Art   : $ART_STATUS"
